@@ -2,6 +2,17 @@
 
 All notable changes to **LexPath Audit** are recorded here.
 
+## [1.1.0] — 2026-12-22
+
+### Added
+- **Vercel deployment config** (`vercel.json`): Vite build/output settings, SPA rewrite rules excluding static assets, asset cache headers, security headers, and `Cross-Origin-Opener-Policy: same-origin-allow-popups` for Google Sign-In popups on production domains.
+- **GitHub Actions CI** (`.github/workflows/ci.yml`): Automated `tsc --noEmit` typecheck and `vite build` verification on pushes and pull requests to `main`/`master`.
+- **Repository documentation** (`README.md`): Setup instructions, local commands, Vercel deployment checklist (including Firebase Authorized Domains), and GitHub push confirmation notice.
+
+### Changed
+- **Optional Vercel Firebase env overrides** (`src/lib/firebaseAuth.ts`, `.env.example`): Supports `VITE_FIREBASE_*` environment variables with automatic fallback to `firebase-applet-config.json`.
+- **Repository hygiene** (`.gitignore`, `package.json`): Ignored `.vercel/`, `dist-ssr/`, `*.local`, and `*.tsbuildinfo`; set package name to `lexpath-audit`, version `1.0.0`, and Node `>=20` engine requirement.
+
 ## [1.0.0] — 2026-12-22
 
 ### Added
