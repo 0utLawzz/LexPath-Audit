@@ -1,0 +1,6 @@
+{
+  "name": "LexPath Audit",
+  "description": "Read-only Google Drive naming audit for ALL CLIENTS and CONSULTANTS folders, delivering evidence-backed naming rules, preview tables, holdout validation, and duplicate-name collision checks.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
