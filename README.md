@@ -37,11 +37,16 @@ npm run build
    - Framework Preset: `Vite`
    - Build Command: `npm run build`
    - Output Directory: `dist`
-4. *(Optional)* Configure the `VITE_FIREBASE_*` variables listed in `.env.example` under **Project Settings → Environment Variables** if overriding `firebase-applet-config.json`.
+4. Configure the `VITE_FIREBASE_*` variables listed in `.env.example` under **Project Settings → Environment Variables** (`firebase-applet-config.json` is gitignored so secret scanners do not flag committed keys).
 5. **Required for Google Sign-In**: Open Firebase Console → **Authentication → Settings → Authorized domains** and add your deployed Vercel domain (e.g., `your-project.vercel.app`) and any custom domain.
-6. Deploy.
+6. **Recommended API key hardening**: In Google Cloud Console → **APIs & Services → Credentials**, restrict your Firebase browser API key to your HTTP referrers (`*.vercel.app`, your custom domain, and `music-midi-projec.firebaseapp.com`) and only the required Firebase Auth APIs.
+7. Deploy.
 
 > Note: `vercel.json` sets `Cross-Origin-Opener-Policy: same-origin-allow-popups` so Google Sign-In popups work cleanly in production browsers.
+
+## Secret-Scanning Note
+
+Firebase Web `apiKey` values are client-side project identifiers rather than private server secrets, but GitHub secret scanning flags any committed `AIza...` string. `firebase-applet-config.json` is now gitignored so future commits stay clean. If it was previously pushed in an earlier commit, remove it from tracking with `git rm --cached firebase-applet-config.json`, restrict or rotate the key in Google Cloud Console, and close the alert in GitHub.
 
 ## Changelog
 

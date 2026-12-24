@@ -10,3 +10,4 @@ coverage/
 *.tsbuildinfo
 .env*
 !.env.example
+firebase-applet-config.json

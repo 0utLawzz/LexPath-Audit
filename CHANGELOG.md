@@ -2,6 +2,14 @@
 
 All notable changes to **LexPath Audit** are recorded here.
 
+## [1.1.1] — 2026-12-22
+
+### Security & Changed
+- **GitHub secret-scanning remediation** (`.gitignore`, `src/lib/firebaseAuth.ts`, `.env.example`, `README.md`):
+  - Added `firebase-applet-config.json` to `.gitignore` so no `AIza...` key is committed in future pushes.
+  - Replaced the static `firebase-applet-config.json` import in `src/lib/firebaseAuth.ts` with an optional Vite glob fallback paired with `VITE_FIREBASE_*` environment variables, preventing CI/Vercel build breaks when the local config file is absent and avoiding runtime crashes if unconfigured.
+  - Updated `.env.example` and `README.md` with Vercel environment variable setup, Google Cloud Console API key HTTP referrer restriction steps, and `git rm --cached` instructions for closing the existing alert.
+
 ## [1.1.0] — 2026-12-22
 
 ### Added

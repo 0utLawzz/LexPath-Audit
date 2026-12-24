@@ -163,10 +163,12 @@ export default function App() {
       setToken(result.accessToken);
       setNeedsAuth(false);
       await discoverFolders(result.accessToken);
-    } catch {
-      setAuthNotice(
-        'Sign-in was cancelled or blocked. Please allow pop-ups and try again.'
-      );
+    } catch (err) {
+      const message =
+        err instanceof Error && err.message.includes('VITE_FIREBASE_')
+          ? err.message
+          : 'Sign-in was cancelled or blocked. Please allow pop-ups and try again.';
+      setAuthNotice(message);
     } finally {
       setIsSigningIn(false);
     }
