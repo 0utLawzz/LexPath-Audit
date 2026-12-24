@@ -18,7 +18,7 @@ Nothing is ever renamed, moved, or deleted. All Google Drive access uses the rea
 ## Local Development
 
 ```bash
-npm install
+npm ci
 npm run dev
 ```
 
@@ -51,3 +51,16 @@ Firebase Web `apiKey` values are client-side project identifiers rather than pri
 ## Changelog
 
 See [CHANGELOG.md](./CHANGELOG.md) for a log of every change.
+
+
+## Brandex standalone release
+
+LexPath is a read-only audit utility, separate from Workflow (document generation), Database (case history) and Ledger (payments). The common case reference is the linking key. Export audit results for review; do not synchronize or overwrite other applications automatically.
+
+Confirmed naming example:
+- Case folder: `787-001 Name 656656 C4`
+- File: `787-001 Name C4 - TM-1.pdf`
+
+The TM number belongs in the case folder, not the filename. Unknown or conflicting names require review. The browser audit worker needs no server, worker URL or separate environment variables. Only the six existing Firebase web-app settings are needed for direct Google Drive sign-in; CSV/TSV imports work offline without Firebase setup. Configure the existing authorized Firebase project and restricted browser API key, not credentials from another app. Production comes only after a read-only authenticated scan verifies access.
+
+Run `npm test` before release.
