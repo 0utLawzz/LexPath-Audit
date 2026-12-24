@@ -50,12 +50,13 @@ async function driveGet(
   accessToken: string,
   signal?: AbortSignal
 ): Promise<Response> {
+  const requestSignal = signal ? AbortSignal.any([signal, AbortSignal.timeout(30000)]) : AbortSignal.timeout(30000);
   const response = await fetch(url, {
     method: 'GET',
     headers: {
       Authorization: `Bearer ${accessToken}`,
     },
-    signal,
+    signal: requestSignal,
   });
 
   if (response.status === 401) {
@@ -115,7 +116,7 @@ async function listSharedDrives(
       pageToken = data.nextPageToken ?? '';
     } while (pageToken);
   } catch (err) {
-    if (err instanceof DriveAuthError) throw err;
+    if (err instanceof DriveAuthError || signal?.aborted || (err instanceof DOMException && err.name === 'TimeoutError')) throw err;
   }
 
   return map;
