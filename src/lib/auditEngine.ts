@@ -101,6 +101,8 @@ function normalizeDateToken(raw: string): string | null {
 }
 
 const DOC_TYPE_MATCHERS: Array<{ pattern: RegExp; label: string; official: boolean; reason?: string }> = [
+  { pattern: /\bform[\s_-]*2\b/i, label: 'Form 2', official: false },
+  { pattern: /\b(reply[\s_-]*examination|examination[\s_-]*reply)\b/i, label: 'Reply Examination', official: false },
   { pattern: /\b(reg(?:istration)?[\s_-]*cert(?:ificate)?|cert(?:ificate)?[\s_-]*of[\s_-]*reg)\b/i, label: 'Registration_Cert', official: true, reason: 'Official registration certificate filename' },
   { pattern: /\b(filing[\s_-]*receipt|official[\s_-]*receipt|ack(?:nowledg(?:e)?ment)?[\s_-]*receipt|uspto[\s_-]*receipt)\b/i, label: 'Filing_Receipt', official: true, reason: 'Official filing/registry receipt' },
   { pattern: /\b(office[\s_-]*action|examiner[\s_-]*(?:report|letter|notice)|oa\b)/i, label: 'Office_Action', official: true, reason: 'Official office action / examiner notice' },
@@ -124,11 +126,21 @@ const DOC_TYPE_MATCHERS: Array<{ pattern: RegExp; label: string; official: boole
 
 const OFFICIAL_AUTHORITY_REGEX = /\b(USPTO|EUIPO|UKIPO|WIPO|CIPO|IPAU|IP[\s_-]*AUSTRALIA|IPO|TMO|JPO|KIPO|CNIPA|OFFICIAL|VERIFIED|SIGNED[\s_-]*FILED|SEALED)\b/i;
 
+// Confirmed Brandex case folders: 787-001 NAME 656656 C4, A006-031 NAME C3.
+function parseBrandexFolder(folder: string) {
+  const match = folder.match(/^((?:[ANX]-?)?\d{3})-(\d{3})\s+(.+?)\s+(?:(\d{6})\s+)?C\s*-?\s*(\d{1,2})(?:\s+\[[^\]]+\])?$/i);
+  if (!match || Number(match[5]) < 1 || Number(match[5]) > 45) return null;
+  return { client: match[1].toUpperCase(), reference: match[1].toUpperCase() + '-' + match[2],
+    mark: match[3].trim(), tm: match[4] || null, cls: 'C' + Number(match[5]) };
+}
+
 function extractClientCode(item: RawInventoryItem, inspection?: ContentInspectionResult): { value: string | null; source: string } {
   if (inspection?.extractedClientCode) {
     return { value: inspection.extractedClientCode.toUpperCase(), source: 'Inspected file content' };
   }
 
+  const brandex = parseBrandexFolder(item.caseFolder);
+  if (brandex) return { value: brandex.client, source: 'Brandex case folder' };
   const folder = item.clientOrConsultantFolder;
   if (folder && folder !== '(Root-level)') {
     // Pattern: "ACME - Acme Corp" or "C014_Acme" or "CL-102 Acme"
@@ -161,6 +173,8 @@ function extractCaseNumber(item: RawInventoryItem, inspection?: ContentInspectio
     return { value: inspection.extractedCaseNumber.toUpperCase(), source: 'Inspected file content' };
   }
 
+  const brandex = parseBrandexFolder(item.caseFolder);
+  if (brandex) return { value: brandex.reference, source: 'Brandex case folder' };
   const sources: Array<{ text: string; label: string }> = [
     { text: item.caseFolder, label: `Case folder "${item.caseFolder}"` },
     { text: item.fileName, label: 'Filename' },
@@ -197,6 +211,8 @@ function extractTmNumber(item: RawInventoryItem, inspection?: ContentInspectionR
     return { value: `TM${clean}`, source: 'Inspected file content' };
   }
 
+  const brandex = parseBrandexFolder(item.caseFolder);
+  if (brandex?.tm) return { value: 'TM' + brandex.tm, source: 'Brandex case folder' };
   const sources = [
     { text: item.caseFolder, label: `Case folder "${item.caseFolder}"` },
     { text: item.fileName, label: 'Filename' },
@@ -226,6 +242,8 @@ function extractTrademarkName(item: RawInventoryItem, inspection?: ContentInspec
     return { value: sanitizeToken(inspection.extractedTrademarkName), source: 'Inspected file content' };
   }
 
+  const brandex = parseBrandexFolder(item.caseFolder);
+  if (brandex) return { value: brandex.mark, source: 'Brandex case folder' };
   const folder = item.caseFolder;
   if (folder && folder !== '(Unassigned)' && folder !== item.clientOrConsultantFolder) {
     // Strip leading case/client numbers, TM numbers, brackets, dates
@@ -288,6 +306,9 @@ function extractDocTypeAndOfficial(
   officialReasons: string[];
 } {
   const officialReasons: string[] = [];
+  const form = item.fileName.match(/(?:^|\s-\s)TM[\s_-]*(\d{1,2})(?=\.|\s|$)/i);
+  if (form) return { docType: 'TM-' + Number(form[1]), docTypeSource: 'Filename document suffix', isOfficial: false, officialReasons };
+
   let docType: string | null = null;
   let docTypeSource = 'Missing';
 
@@ -570,13 +591,13 @@ export function runNamingAudit(
       return {
         ruleId: 'R-CONS-01',
         ruleName: 'Consultant Deliverable Naming',
-        template: '{CLIENT_OR_CONSULTANT_CODE}_{CASE_NO}_{DOC_TYPE}_{YYYY-MM-DD}.{ext}',
+        template: '{CASE_REFERENCE} {MARK} C{CLASS} - {DOC_TYPE}.{ext}',
       };
     }
     return {
       ruleId: 'R-CLNT-01',
       ruleName: 'Client Trademark Case Naming',
-      template: '{CLIENT_CODE}_{CASE_NO}_{TM_NO_OR_MARK}_{DOC_TYPE}_{YYYY-MM-DD}.{ext}',
+      template: '{CASE_REFERENCE} {MARK} C{CLASS} - {DOC_TYPE}.{ext}',
     };
   };
 
@@ -593,7 +614,7 @@ export function runNamingAudit(
       return {
         ruleId: 'R-CLNT-OFF',
         ruleName: 'Official Trademark Record',
-        template: '{CLIENT_CODE}_{CASE_NO}_{TM_NO}_{DOC_TYPE}_OFFICIAL_{YYYY-MM-DD}.{ext}',
+        template: '{CASE_REFERENCE} {MARK} C{CLASS} - {DOC_TYPE}.{ext}',
       };
     }
     return getRuleIdForRoot(rec.item.rootClassification);
@@ -697,6 +718,17 @@ export function runNamingAudit(
       : rec.extracted.tmNumber || officialCaseRef?.tmNumber || null;
     const effMark = rec.extracted.trademarkName;
     const effDocType = rec.extracted.documentType;
+    const brandexFolder = parseBrandexFolder(rec.item.caseFolder);
+    if (!brandexFolder) {
+      reviewReasons.push('Case folder does not match the confirmed Brandex naming pattern');
+      ambiguityTriggers.push('Unconfirmed case folder format');
+    }
+    // Where both folder and filename contain six-digit TM values, reject conflicts.
+    const fileTm = rec.item.fileName.match(/\b(\d{6})\s+C\s*-?\s*\d{1,2}\b/i);
+    if (brandexFolder?.tm && fileTm && fileTm[1] !== brandexFolder.tm) {
+      reviewReasons.push('Filename TM number conflicts with the case folder');
+      ambiguityTriggers.push('Conflicting TM numbers');
+    }
     const effDate = rec.extracted.dateToken;
 
     if (!effClient) {
@@ -754,7 +786,10 @@ export function runNamingAudit(
       if (rule.ruleId === 'R-CLNT-OFF') parts.push('OFFICIAL');
       if (effDate) parts.push(effDate);
       if (rec.extracted.versionToken) parts.push(rec.extracted.versionToken);
-      proposedFilename = `${parts.filter(Boolean).join('_')}${extSuffix}`;
+      const brandex = parseBrandexFolder(rec.item.caseFolder);
+      proposedFilename = brandex && effDocType
+        ? `${brandex.reference} ${brandex.mark} ${brandex.cls} - ${effDocType.replace(/_/g, ' ')}${extSuffix}`
+        : `${parts.filter(Boolean).join('_')}${extSuffix}`;
     } else {
       // Partial transparent preview marked REVIEW — never guesses missing fields!
       const parts: string[] = ['REVIEW'];
@@ -765,7 +800,7 @@ export function runNamingAudit(
       }
       parts.push(effDocType ? sanitizeToken(effDocType) : sanitizeToken(rec.stemCleaned) || 'UNIDENTIFIED');
       if (effDate) parts.push(effDate);
-      proposedFilename = `${parts.filter(Boolean).join('_')}${extSuffix}`;
+      proposedFilename = rec.item.fileName;
     }
 
     const proposedFullPath = rec.parentFolderPath
@@ -983,7 +1018,7 @@ export function runNamingAudit(
       name: 'Official Trademark Record',
       scope: 'ALL CLIENTS',
       documentScope: 'Filing receipts, registration certificates, office actions, notices, executed PoAs, renewals, assignments',
-      template: '{CLIENT_CODE}_{CASE_NO}_{TM_NO}_{DOC_TYPE}_OFFICIAL_{YYYY-MM-DD}.{ext}',
+      template: '{CASE_REFERENCE} {MARK} C{CLASS} - {DOC_TYPE}.{ext}',
       rationale:
         'Separates verified registry and statutory filings from working drafts so authoritative references are immediately distinguishable and never overridden by bulk informal filenames.',
       priorityNote:
@@ -994,7 +1029,7 @@ export function runNamingAudit(
       name: 'Client Trademark Case Naming',
       scope: 'ALL CLIENTS',
       documentScope: 'Clearance reports, specimens, applications, OA responses, correspondence, and working drafts',
-      template: '{CLIENT_CODE}_{CASE_NO}_{TM_NO_OR_MARK}_{DOC_TYPE}_{YYYY-MM-DD}.{ext}',
+      template: '{CASE_REFERENCE} {MARK} C{CLASS} - {DOC_TYPE}.{ext}',
       rationale:
         'Keeps client code, case number, trademark identifier, document type, and ISO date sortable across Case and Stage folders without relying on folder nesting alone.',
       priorityNote:
@@ -1005,7 +1040,7 @@ export function runNamingAudit(
       name: 'Consultant Deliverable Naming',
       scope: 'CONSULTANTS',
       documentScope: 'Consultant reports, search analyses, invoices, engagement agreements, and correspondence',
-      template: '{CONSULTANT_CODE}_{CASE_NO}_{DOC_TYPE}_{YYYY-MM-DD}.{ext}',
+      template: '{CASE_REFERENCE} {MARK} C{CLASS} - {DOC_TYPE}.{ext}',
       rationale:
         'Gives external consultant folders consistent attribution by consultant/matter code, document type, and ISO filing date without forcing trademark-only fields where not applicable.',
       priorityNote:

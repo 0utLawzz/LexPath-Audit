@@ -22,10 +22,10 @@ import {
   exportAuditAsMarkdown,
   exportPreviewAsCsv,
   exportPreviewAsTsv,
-  runNamingAudit,
   triggerFileDownload,
 } from './lib/auditEngine';
 import type {
+  AuditReport,
   AuditedFileRecord,
   ContentInspectionResult,
   DriveFolderMatch,
@@ -273,14 +273,27 @@ export default function App() {
     }
   };
 
-  const report = useMemo(() => {
-    if (rawItems.length === 0) return null;
-    return runNamingAudit(rawItems, {
-      sourceMode,
-      sourceLabel,
-      splitSeed,
-      inspections,
-    });
+  const [report, setReport] = useState<AuditReport | null>(null);
+  const [isAuditing, setIsAuditing] = useState(false);
+  useEffect(() => {
+    setReport(null);
+    if (rawItems.length === 0) {
+      setIsAuditing(false);
+      return;
+    }
+    setIsAuditing(true);
+    const worker = new Worker(new URL('./lib/auditWorker.ts', import.meta.url), { type: 'module' });
+    worker.onmessage = (event: MessageEvent<{ report?: AuditReport; error?: string }>) => {
+      if (event.data.report) setReport(event.data.report);
+      else setScanError(event.data.error || 'Naming audit failed.');
+      setIsAuditing(false);
+    };
+    worker.onerror = () => {
+      setScanError('Naming audit worker failed. Please retry with a smaller path list.');
+      setIsAuditing(false);
+    };
+    worker.postMessage({ rawItems, options: { sourceMode, sourceLabel, splitSeed, inspections } });
+    return () => worker.terminate();
   }, [rawItems, sourceMode, sourceLabel, splitSeed, inspections]);
 
   const selectedRecord: AuditedFileRecord | null = useMemo(() => {
@@ -560,7 +573,7 @@ export default function App() {
         )}
 
         {/* Loading skeleton / empty state / report */}
-        {isScanning ? (
+        {isScanning || isAuditing ? (
           <div className="bg-white border border-slate-200 rounded-md p-8 space-y-4 animate-pulse">
             <div className="h-5 w-48 bg-slate-200 rounded-sm" />
             <div className="grid grid-cols-2 md:grid-cols-4 gap-4">

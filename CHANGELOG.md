@@ -2,6 +2,14 @@
 
 All notable changes to **LexPath Audit** are recorded here.
 
+## [1.1.2] — 2026-12-24
+
+- Fix Vite / esbuild dependency resolution; use Node 24 and the npm lockfile for reproducible CI/deployment.
+- Run naming analysis in a dedicated browser worker and bound Drive request waits.
+- Recognize Brandex case folders and propose filenames using the case reference, mark, class, and document type, omitting the TM number from the filename.
+- Preserve uncertain/conflicting filenames for review; never rename or modify Drive records.
+- Add regression tests for naming, pagination, conflict review and a 5,000-path synthetic audit.
+
 ## [1.1.1] — 2026-12-22
 
 ### Security & Changed
