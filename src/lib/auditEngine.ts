@@ -126,12 +126,37 @@ const DOC_TYPE_MATCHERS: Array<{ pattern: RegExp; label: string; official: boole
 
 const OFFICIAL_AUTHORITY_REGEX = /\b(USPTO|EUIPO|UKIPO|WIPO|CIPO|IPAU|IP[\s_-]*AUSTRALIA|IPO|TMO|JPO|KIPO|CNIPA|OFFICIAL|VERIFIED|SIGNED[\s_-]*FILED|SEALED)\b/i;
 
-// Confirmed Brandex case folders: 787-001 NAME 656656 C4, A006-031 NAME C3.
+// Recognise the canonical Brandex references and their legacy short-prefix forms.
+// Preserve original paths; zero-padding is a proposed naming convention only.
+function normalizeBrandexReference(raw: string): string | null {
+  const m = raw.match(/^([ANX])[- ]?(\d{1,3})-(\d{3})$/i);
+  if (m) return m[1].toUpperCase() + m[2].padStart(3, '0') + '-' + m[3];
+  const bare = raw.match(/^(\d{3})-(\d{3})$/);
+  return bare ? bare[0] : null;
+}
+
+function findBrandexReference(text: string): string | null {
+  // A case ID is a legal Brandex series/code plus a three-digit sequence,
+  // not a month/year date, examination number or generic external docket.
+  const m = text.match(/(?:^|[^A-Z0-9])([ANX][ -]?\d{1,3}-\d{3}|\d{3}-\d{3})(?=$|[^A-Z0-9])/i);
+  return m ? normalizeBrandexReference(m[1]) : null;
+}
+
 function parseBrandexFolder(folder: string) {
-  const match = folder.match(/^((?:[ANX]-?)?\d{3})-(\d{3})\s+(.+?)\s+(?:(\d{6})\s+)?C\s*-?\s*(\d{1,2})(?:\s+\[[^\]]+\])?$/i);
-  if (!match || Number(match[5]) < 1 || Number(match[5]) > 45) return null;
-  return { client: match[1].toUpperCase(), reference: match[1].toUpperCase() + '-' + match[2],
-    mark: match[3].trim(), tm: match[4] || null, cls: 'C' + Number(match[5]) };
+  const m = folder.trim().match(/^([ANX][ -]?\d{1,3}-\d{3}|\d{3}-\d{3})\s+(.+)$/i);
+  if (!m) return null;
+  const reference = normalizeBrandexReference(m[1]);
+  if (!reference) return null;
+  // Explicit class and at most one adjacent six/seven-digit TM. Older cases
+  // may have class before the TM or a trailing known status marker.
+  const tail = m[2].replace(/\s+\[[^\]]+\]$/,'').replace(/\s+(?:COM|COMPLETE|COMPLETED)$/i,'');
+  const before = tail.match(/^(.+?)\s+(?:(\d{6,7})\s+)?C\s*-?\s*(\d{1,2})$/i);
+  const after = tail.match(/^(.+?)\s+C\s*-?\s*(\d{1,2})\s+(\d{6,7})$/i);
+  const mark = (before?.[1] ?? after?.[1] ?? '').trim();
+  const cls = Number(before?.[3] ?? after?.[2] ?? 0);
+  const tm = before?.[2] ?? after?.[3] ?? null;
+  if (!mark || cls < 1 || cls > 45) return null;
+  return { client: reference.slice(0, reference.lastIndexOf('-')), reference, mark, tm, cls: 'C' + cls };
 }
 
 function extractClientCode(item: RawInventoryItem, inspection?: ContentInspectionResult): { value: string | null; source: string } {
@@ -143,6 +168,9 @@ function extractClientCode(item: RawInventoryItem, inspection?: ContentInspectio
   if (brandex) return { value: brandex.client, source: 'Brandex case folder' };
   const folder = item.clientOrConsultantFolder;
   if (folder && folder !== '(Root-level)') {
+    const brandexClient = folder.match(/^([ANX])[- ]?(\d{1,3})(?=\s|$|[-_])/i);
+    if (brandexClient) return { value: brandexClient[1].toUpperCase() + brandexClient[2].padStart(3, '0'), source: 'Brandex client folder' };
+
     // Pattern: "ACME - Acme Corp" or "C014_Acme" or "CL-102 Acme"
     const prefixMatch = folder.match(/^([A-Z]{2,6}\d{0,4}|[A-Z]\d{2,5})(?:\s*[-_–—]\s*|\s+)/);
     if (prefixMatch && !['ALL', 'NEW', 'OLD', 'THE', 'CASE', 'MISC', 'TEMP'].includes(prefixMatch[1].toUpperCase())) {
@@ -181,25 +209,9 @@ function extractCaseNumber(item: RawInventoryItem, inspection?: ContentInspectio
     { text: item.stagePath, label: 'Subfolder path' },
   ];
 
-  const regexes = [
-    /\b(?:case|matter|ref|docket)[\s#:_-]*([A-Z]{1,5}[-_]\d{2,6}(?:[-_][A-Z0-9]{1,4})?|\d{4}[-_]\d{3,6})/i,
-    /\b([A-Z]{2,4}[-_](?:20\d{2})[-_]\d{2,5})\b/i,
-    /\b([A-Z]{2,4}[-_]\d{4,6})\b/i,
-    /\b(20\d{2}[-_]\d{3,5})\b/,
-    /\b(\d{4,5}[-_]\d{2,4})\b/,
-  ];
-
-  for (const s of sources) {
-    if (!s.text || s.text === '(Unassigned)') continue;
-    for (const r of regexes) {
-      const m = s.text.match(r);
-      if (m && m[1]) {
-        const candidate = m[1].toUpperCase().replace(/_/g, '-');
-        // Exclude pure ISO date fragments like 2024-0512? Keep only if not YYYY-MM
-        if (/^20\d{2}-(?:0[1-9]|1[0-2])$/.test(candidate)) continue;
-        return { value: candidate, source: s.label };
-      }
-    }
+  for (const source of sources) {
+    const reference = findBrandexReference(source.text || '');
+    if (reference) return { value: reference, source: source.label };
   }
 
   return { value: null, source: 'Missing' };
@@ -221,17 +233,11 @@ function extractTmNumber(item: RawInventoryItem, inspection?: ContentInspectionR
 
   for (const s of sources) {
     if (!s.text) continue;
-    const m = s.text.match(/\b(?:TM|TRADEMARK|REG|SER|SN|APP|IR)[\s#:_-]*([A-Z]{0,2}\d{6,10})\b/i);
+    const m = s.text.match(/\b(?:TM|TRADEMARK|REG|SER|SN|APP|IR)[\s#:_-]*(\d{6,7})\b/i);
     if (m && m[1]) {
       return { value: `TM${m[1].toUpperCase()}`, source: s.label };
     }
-    // 7–9 digit USPTO/EUIPO standalone number inside case folder
-    if (s.label.startsWith('Case folder')) {
-      const numMatch = s.text.match(/\b(\d{7,9})\b/);
-      if (numMatch) {
-        return { value: `TM${numMatch[1]}`, source: s.label };
-      }
-    }
+    // Bare numbers only count when parseBrandexFolder has verified class adjacency.
   }
 
   return { value: null, source: 'Missing' };
@@ -306,8 +312,26 @@ function extractDocTypeAndOfficial(
   officialReasons: string[];
 } {
   const officialReasons: string[] = [];
-  const form = item.fileName.match(/(?:^|\s-\s)TM[\s_-]*(\d{1,2})(?=\.|\s|$)/i);
-  if (form) return { docType: 'TM-' + Number(form[1]), docTypeSource: 'Filename document suffix', isOfficial: false, officialReasons };
+  const name = item.fileName.replace(/_/g, ' ');
+  const forms = [...name.matchAll(/(?:^|[^A-Z0-9])TM[\s-]*(\d{1,2})(?=$|[^A-Z0-9])/gi)];
+  const distinctForms = [...new Set(forms.map(m => Number(m[1])))];
+  if (distinctForms.length === 1 && !inspection?.extractedDocType)
+    return { docType: 'TM-' + distinctForms[0], docTypeSource: 'Filename document type', isOfficial: false, officialReasons };
+  if (distinctForms.length > 1 && !inspection?.extractedDocType)
+    return { docType: null, docTypeSource: 'Conflicting form labels', isOfficial: false, officialReasons };
+  if (!inspection?.extractedDocType) {
+    const labeled: Array<[RegExp,string]> = [
+      [/\b(?:CER(?:TIFICATE)?[\s-]*ACK|CERTIFICATE[\s-]*ACKNOWLEDG[ E]?MENT)\b/i, 'CERTIFICATE ACKNOWLEDGMENT'],
+      [/\b(?:REPLY[\s-]*EXAMIN(?:ATION|ATIONS)|EXAMIN(?:ATION|ATIONS)[\s-]*REPLY)\b/i, 'REPLY EXAMINATION'],
+      [/\b(?:ACK|ACKNOWLEDG(?:E)?MENT)\b/i, 'ACKNOWLEDGMENT'],
+      [/\b(?:CERTIFICATE|CERTIFICARE)\b/i, 'CERTIFICATE'],
+      [/\bEXAMIN(?:ATION|ATIONS)\b/i, 'EXAMINATION'],
+      [/\bDEMAND[\s-]*NOTE\b/i, 'DEMAND NOTE'],
+      [/\b(?:LOGO|ARTWORK)\b/i, 'LOGO'],
+    ];
+    for (const [pattern,label] of labeled) if (pattern.test(name))
+      return { docType: label, docTypeSource: 'Filename label; content unverified', isOfficial: false, officialReasons };
+  }
 
   let docType: string | null = null;
   let docTypeSource = 'Missing';
@@ -723,8 +747,23 @@ export function runNamingAudit(
       reviewReasons.push('Case folder does not match the confirmed Brandex naming pattern');
       ambiguityTriggers.push('Unconfirmed case folder format');
     }
-    // Where both folder and filename contain six-digit TM values, reject conflicts.
-    const fileTm = rec.item.fileName.match(/\b(\d{6})\s+C\s*-?\s*\d{1,2}\b/i);
+    // Never silently rewrite a file whose own case number contradicts its folder.
+    const fileReference = findBrandexReference(rec.item.fileName);
+    if (brandexFolder && fileReference && fileReference !== brandexFolder.reference) {
+      reviewReasons.push('Filename case reference conflicts with the case folder');
+      ambiguityTriggers.push('Conflicting case numbers');
+    }
+    const clientPrefix = rec.item.clientOrConsultantFolder.match(/^([ANX])[- ]?(\d{1,3})(?=\s|$|[-_])/i);
+    if (brandexFolder && clientPrefix) {
+      const folderCode = clientPrefix[1].toUpperCase() + clientPrefix[2].padStart(3, '0');
+      const caseCode = brandexFolder.client;
+      if (caseCode !== folderCode && caseCode !== folderCode.slice(1)) {
+        reviewReasons.push('Case reference conflicts with client folder code');
+        ambiguityTriggers.push('Conflicting client code');
+      }
+    }
+    // Where both folder and filename contain six/seven-digit TM values, reject conflicts.
+    const fileTm = rec.item.fileName.match(/\b(\d{6,7})\s+C\s*-?\s*\d{1,2}\b/i) || rec.item.fileName.match(/\b(?:TM|TRADEMARK)[\s#:_-]*(\d{6,7})\b/i);
     if (brandexFolder?.tm && fileTm && fileTm[1] !== brandexFolder.tm) {
       reviewReasons.push('Filename TM number conflicts with the case folder');
       ambiguityTriggers.push('Conflicting TM numbers');

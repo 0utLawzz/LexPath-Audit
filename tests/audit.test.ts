@@ -41,3 +41,29 @@ test('5000 path audit processes the complete synthetic batch', () => {
   assert.equal(result.records.length,5000);
   console.log('5000 path audit duration ms',Math.round(performance.now()-started));
 });
+
+test('legacy A45 references normalize, six and seven digit TM numbers work, calendar dates never become case references', () => {
+ const input = [
+  'CONSULTANTS/A-045 QA/A45-021 SAMPLE ONE 911090 C3/ACK - A045-021 SAMPLE ONE 911090 C3 - 22-Dec-2022.docx',
+  'CONSULTANTS/A-045 QA/A45-022 SAMPLE TWO 1000001 C3/Certificate_1000001.pdf',
+  'CONSULTANTS/A-004 QA/A004-008 SAMPLE THREE C25 566753 COM/TM-16 A004-008 SAMPLE THREE C25 - 10-Feb-2022-1.pdf',
+  'CONSULTANTS/A-045 QA/unknown/ACK - 22-Dec-2022.pdf',
+  'CONSULTANTS/A-045 QA/A45-023 SAMPLE FOUR 1000002 C3/TM-1 SAMPLE FOUR 1000003 C3.pdf',
+  'CONSULTANTS/A-045 QA/A45-024 SAMPLE FIVE 1000004 C3/A045-025 SAMPLE FIVE C3 - TM-48.pdf',
+  'CONSULTANTS/A-045 QA/A45-025 SAMPLE SIX 1000005 C3/EXAMINATIONS_1000005.jpg',
+  'CONSULTANTS/A-045 QA/A45-026 SAMPLE SEVEN (PVT) LTD [COMPANY]/NTN.pdf'
+ ].join('\n');
+ const r=runNamingAudit(parsePathsInput(input).items,{sourceMode:'csv',sourceLabel:'regression'});
+ assert.equal(r.records[0].extracted.caseNumber,'A045-021');
+ assert.equal(r.records[0].proposedFilename,'A045-021 SAMPLE ONE C3 - ACKNOWLEDGMENT.docx');
+ assert.equal(r.records[1].extracted.tmNumber,'TM1000001');
+ assert.equal(r.records[1].proposedFilename,'A045-022 SAMPLE TWO C3 - CERTIFICATE.pdf');
+ assert.equal(r.records[2].extracted.tmNumber,'TM566753');
+ assert.equal(r.records[2].extracted.caseNumber,'A004-008');
+ assert.equal(r.records[3].extracted.caseNumber,null);
+ assert.equal(r.records[3].status,'REVIEW');
+ assert.equal(r.records[4].status,'REVIEW');
+ assert.equal(r.records[5].status,'REVIEW');
+ assert.equal(r.records[6].extracted.documentType,'EXAMINATION');
+ assert.equal(r.records[7].status,'REVIEW');
+});
