@@ -55,9 +55,9 @@ test('legacy A45 references normalize, six and seven digit TM numbers work, cale
  ].join('\n');
  const r=runNamingAudit(parsePathsInput(input).items,{sourceMode:'csv',sourceLabel:'regression'});
  assert.equal(r.records[0].extracted.caseNumber,'A045-021');
- assert.equal(r.records[0].proposedFilename,'A045-021 SAMPLE ONE C3 - ACKNOWLEDGMENT.docx');
+ assert.equal(r.records[0].proposedFilename,'ACK 911090 C3.docx');
  assert.equal(r.records[1].extracted.tmNumber,'TM1000001');
- assert.equal(r.records[1].proposedFilename,'A045-022 SAMPLE TWO C3 - CERTIFICATE.pdf');
+ assert.equal(r.records[1].proposedFilename,'CER 1000001 C3.pdf');
  assert.equal(r.records[2].extracted.tmNumber,'TM566753');
  assert.equal(r.records[2].extracted.caseNumber,'A004-008');
  assert.equal(r.records[3].extracted.caseNumber,null);
@@ -66,4 +66,65 @@ test('legacy A45 references normalize, six and seven digit TM numbers work, cale
  assert.equal(r.records[5].status,'REVIEW');
  assert.equal(r.records[6].extracted.documentType,'EXAMINATION');
  assert.equal(r.records[7].status,'REVIEW');
+});
+
+test('owner official shorthand preserves extension and distinguishes forms and examination reply evidence', () => {
+ const r = runNamingAudit(parsePathsInput([
+ 'CONSULTANTS/A-045 QA/A045-011 SAMPLE 701030 C29/ACK 701030 C29.JPG',
+ 'CONSULTANTS/A-045 QA/A045-011 SAMPLE 701030 C29/REPLY.docx',
+ 'CONSULTANTS/A-045 QA/A045-011 SAMPLE 701030 C29/EXAMINATION.pdf',
+ 'CONSULTANTS/A-045 QA/A045-011 SAMPLE 701030 C29/TM-48.pdf',
+ 'CONSULTANTS/A-045 QA/A045-011 SAMPLE 701030 C29/ACK 999999 C29.png',
+ 'CONSULTANTS/A-045 QA/A045-012 SAMPLE 701031 C29/ACK 701031 C30.png',
+ 'CONSULTANTS/A-045 QA/A045-013 SAMPLE C29/ACK.jpg',
+ 'CONSULTANTS/A-045 QA/A045-014 SAMPLE 701032 C29/OPPO/REPLY.docx'
+ ].join('\n')).items,{sourceMode:'csv',sourceLabel:'synthetic revisions'});
+ assert.equal(r.records[0].proposedFilename,'ACK 701030 C29.JPG');
+ assert.equal(r.records[1].extracted.documentType,'EXAMINATION');
+ assert.equal(r.records[1].proposedFilename,'REPLY 701030 C29.docx');
+ assert.equal(r.records[2].proposedFilename,'EXAM 701030 C29.pdf');
+ assert.equal(r.records[3].extracted.documentType,'TM-48');
+ assert.equal(r.records[4].status,'REVIEW');
+ assert.equal(r.records[5].status,'REVIEW');
+ assert.equal(r.records[6].status,'REVIEW');
+ assert.equal(r.records[7].status,'REVIEW');
+});
+test('hold administrative records and preserve client address tags without fabricated case identity', () => {
+ const r=runNamingAudit(parsePathsInput([
+ 'CONSULTANTS/A-045 QA/ADDRESS_TAG_A045.pdf',
+ 'CONSULTANTS/A-045 QA/invoice.docx',
+ 'CONSULTANTS/A-045 QA/INVOICEBRANDEA.xlsx',
+ 'CONSULTANTS/A-045 QA/NTN.pdf',
+ 'CONSULTANTS/A-045 QA/ADDRESS_A046.pdf',
+ 'CONSULTANTS/A-045 QA/A045-015 SAMPLE (PRIVATE) LIMITED/NTN.pdf'
+ ].join('\n')).items,{sourceMode:'csv',sourceLabel:'admin QA'});
+ assert.equal(r.records[0].proposedFilename,'A045 TAG ADDRESS.pdf');
+ assert.equal(r.records[0].extracted.caseNumber,null);
+ for(const i of [1,2,3,4,5]) assert.equal(r.records[i].status,'REVIEW');
+});
+test('explicit legacy trademark suffixes are read without changing folder or accepting non-trademark case', () => {
+ const r=runNamingAudit(parsePathsInput([
+ 'CONSULTANTS/A-045 QA/A45-011 SAMPLE 701030 C29 S2/ACCEPTANCE.jpg',
+ 'CONSULTANTS/A-045 QA/A45-012 SAMPLE C29 SELF APPLIED 701031/ACK.pdf',
+ 'CONSULTANTS/A-045 QA/A45-013 SAMPLE COPYRIGHT/ACK.pdf',
+ 'CONSULTANTS/A-045 QA/A45-014 SAMPLE 701032 C29/TM-1.docx',
+ ].join('\n')).items,{sourceMode:'csv',sourceLabel:'legacy QA'});
+ assert.equal(r.records[0].proposedFilename,'ACCEPTANCE 701030 C29.jpg');
+ assert.equal(r.records[1].proposedFilename,'ACK 701031 C29.pdf');
+ assert.equal(r.records[2].status,'REVIEW');
+ assert.equal(r.records[3].proposedFilename,'A045-014 SAMPLE C29 - TM-1.docx');
+});
+
+test('underscored official filename and inspected case/TM contradictions remain blocked', () => {
+ const raw=parsePathsInput([
+ 'CONSULTANTS/A-045 QA/A045-011 SAMPLE 701030 C29/ACK_999999_C29.pdf',
+ 'CONSULTANTS/A-045 QA/A045-012 SAMPLE 701031 C29/ACK.pdf',
+ 'CONSULTANTS/A-045 QA/A045-013 SAMPLE 701032 C29/ACK.pdf'
+ ].join('\n')).items;
+ const inspected={checkedAt:'2026-12-25',method:'text' as const,snippet:'synthetic',officialHeaderDetected:true,note:'synthetic'};
+ const r=runNamingAudit(raw,{sourceMode:'csv',sourceLabel:'conflict QA',inspections:{
+   [raw[1].id]:{...inspected,extractedTmNumber:'999999',extractedDocType:'ACKNOWLEDGMENT'},
+   [raw[2].id]:{...inspected,extractedCaseNumber:'A045-099',extractedDocType:'ACKNOWLEDGMENT'}
+ }});
+ assert.ok(r.records.every(row=>row.status==='REVIEW'));
 });
