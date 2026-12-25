@@ -149,7 +149,10 @@ function parseBrandexFolder(folder: string) {
   if (!reference) return null;
   // Explicit class and at most one adjacent six/seven-digit TM. Older cases
   // may have class before the TM or a trailing known status marker.
-  const tail = m[2].replace(/\s+\[[^\]]+\]$/,'').replace(/\s+(?:COM|COMPLETE|COMPLETED)$/i,'');
+  const tail = m[2]
+    .replace(/\s+\[[^\]]+\]$/,'')
+    .replace(/\s+(?:COM|COMPLETE|COMPLETED|COMPLETE CERTIFICATE|S[1-4]|TM[ -]?1 UPDATED|LOGO)$/i,'')
+    .replace(/(\s+C\s*-?\s*\d{1,2})\s+SELF[ -]APPLIED\s+(\d{6,7})$/i,'$1 $2');
   const before = tail.match(/^(.+?)\s+(?:(\d{6,7})\s+)?C\s*-?\s*(\d{1,2})$/i);
   const after = tail.match(/^(.+?)\s+C\s*-?\s*(\d{1,2})\s+(\d{6,7})$/i);
   const mark = (before?.[1] ?? after?.[1] ?? '').trim();
@@ -302,6 +305,31 @@ function extractStage(item: RawInventoryItem): { value: string | null; source: s
   return { value: sanitizeToken(cleaned) || null, source: `Subfolder "${lastSegment}"` };
 }
 
+// Owner-approved document taxonomy. Administrative material is never forced into a trademark case.
+function officeRecordType(item: RawInventoryItem): 'ADDRESS' | 'NTN' | 'BILLING' | null {
+  const name = item.fileName.replace(/_/g, ' ');
+  const directClient = item.caseFolder === item.clientOrConsultantFolder && item.clientOrConsultantFolder !== '(Root-level)';
+  if (directClient && /\.pdf$/i.test(item.fileName) && /^(?:TAG[ -]*ADDRESS|ADDRESS(?:[ -]*TAG)?)(?:[ -]*[ANX][ -]?\d{1,3})?\s*\.pdf$/i.test(name)) return 'ADDRESS';
+  if (/\bNTN\b|NATIONAL[ -]TAX[ -]NUMBER/i.test(name)) return 'NTN';
+  if (/invoice|\bestimate\b|\bquotation\b/i.test(name)) return 'BILLING';
+  return null;
+}
+
+function officialShortLabel(type: string | null, filename: string): string | null {
+  if (!type) return null;
+  const key = type.toUpperCase().replace(/[_-]+/g, ' ').trim();
+  if (key === 'EXAMINATION') return /\brepl(?:y|ies)\b/i.test(filename.replace(/_/g,' ')) ? 'REPLY' : 'EXAM';
+  const labels: Record<string,string> = {
+    'ACKNOWLEDGMENT':'ACK','CERTIFICATE ACKNOWLEDGMENT':'CER ACK',
+    'CERTIFICATE':'CER','REGISTRATION CERT':'CER','REPLY EXAMINATION':'REPLY',
+    'ACCEPTANCE':'ACCEPTANCE','DEMAND NOTE':'DN','PUBLICATION':'PUB',
+    'PUBLICATION NOTICE':'PUB','FILING RECEIPT':'FILING RECEIPT',
+    'OFFICE ACTION':'OFFICE ACTION','NOTICE OF ALLOWANCE':'ALLOWANCE',
+    'OA RESPONSE':'REPLY','STATEMENT OF USE':'SOU','RENEWAL':'RENEWAL','ASSIGNMENT':'ASSIGNMENT'
+  };
+  return labels[key] || null;
+}
+
 function extractDocTypeAndOfficial(
   item: RawInventoryItem,
   inspection?: ContentInspectionResult
@@ -313,6 +341,13 @@ function extractDocTypeAndOfficial(
 } {
   const officialReasons: string[] = [];
   const name = item.fileName.replace(/_/g, ' ');
+  if (!inspection?.extractedDocType) {
+    const admin = officeRecordType(item);
+    if (admin) return {
+      docType: admin === 'ADDRESS' ? 'TAG ADDRESS' : admin === 'NTN' ? 'NTN PROFILE' : (/estimate/i.test(name) ? 'ESTIMATE' : 'INVOICE'),
+      docTypeSource: 'Owner-approved office naming clue; content unverified', isOfficial: false, officialReasons
+    };
+  }
   const forms = [...name.matchAll(/(?:^|[^A-Z0-9])TM[\s-]*(\d{1,2})(?=$|[^A-Z0-9])/gi)];
   const distinctForms = [...new Set(forms.map(m => Number(m[1])))];
   if (distinctForms.length === 1 && !inspection?.extractedDocType)
@@ -322,15 +357,23 @@ function extractDocTypeAndOfficial(
   if (!inspection?.extractedDocType) {
     const labeled: Array<[RegExp,string]> = [
       [/\b(?:CER(?:TIFICATE)?[\s-]*ACK|CERTIFICATE[\s-]*ACKNOWLEDG[ E]?MENT)\b/i, 'CERTIFICATE ACKNOWLEDGMENT'],
-      [/\b(?:REPLY[\s-]*EXAMIN(?:ATION|ATIONS)|EXAMIN(?:ATION|ATIONS)[\s-]*REPLY)\b/i, 'REPLY EXAMINATION'],
+      [/\b(?:REPLY[\s-]*EXAMIN(?:ATION|ATIONS)|EXAMIN(?:ATION|ATIONS)[\s-]*REPLY)\b/i, 'EXAMINATION'],
       [/\b(?:ACK|ACKNOWLEDG(?:E)?MENT)\b/i, 'ACKNOWLEDGMENT'],
       [/\b(?:CERTIFICATE|CERTIFICARE)\b/i, 'CERTIFICATE'],
       [/\bEXAMIN(?:ATION|ATIONS)\b/i, 'EXAMINATION'],
       [/\bDEMAND[\s-]*NOTE\b/i, 'DEMAND NOTE'],
+      [/\bACCEPTANCE\b/i, 'ACCEPTANCE'],
+      [/\b(?:PUBLICATION|PUB[\s-]*\d{2,4})\b/i, 'PUBLICATION'],
       [/\b(?:LOGO|ARTWORK)\b/i, 'LOGO'],
     ];
     for (const [pattern,label] of labeled) if (pattern.test(name))
       return { docType: label, docTypeSource: 'Filename label; content unverified', isOfficial: false, officialReasons };
+    // The owner uses REPLY for examination replies in trademark case folders.
+    // Do not assign an ambiguous opposition/rectification/company/copyright reply to examination.
+    const nonExamContext = /\b(?:OPPO(?:SITION)?|RECTIF(?:ICATION)?|RENEWAL|COPYRIGHT|SECP|COMPANY|NTN|TM[ -]?(?:5|6|26|57))\b/i;
+    if (parseBrandexFolder(item.caseFolder) && /\bREPL(?:Y|IES)\b/i.test(name) &&
+        !nonExamContext.test(item.stagePath.replace(/_/g,' ')) && !nonExamContext.test(name) && !nonExamContext.test(item.caseFolder))
+      return { docType: 'EXAMINATION', docTypeSource: 'Owner-defined reply/examination family; filename label, content unverified', isOfficial: false, officialReasons };
   }
 
   let docType: string | null = null;
@@ -615,13 +658,13 @@ export function runNamingAudit(
       return {
         ruleId: 'R-CONS-01',
         ruleName: 'Consultant Deliverable Naming',
-        template: '{CASE_REFERENCE} {MARK} C{CLASS} - {DOC_TYPE}.{ext}',
+        template: '{CASE_REFERENCE} {MARK} C{CLASS} - {DOC_TYPE}.{ext} (forms) / {SHORT_DOC_TYPE} {TM_NUMBER} C{CLASS}.{ext} (official-style)',
       };
     }
     return {
       ruleId: 'R-CLNT-01',
       ruleName: 'Client Trademark Case Naming',
-      template: '{CASE_REFERENCE} {MARK} C{CLASS} - {DOC_TYPE}.{ext}',
+      template: '{CASE_REFERENCE} {MARK} C{CLASS} - {DOC_TYPE}.{ext} (forms) / {SHORT_DOC_TYPE} {TM_NUMBER} C{CLASS}.{ext} (official-style)',
     };
   };
 
@@ -638,7 +681,7 @@ export function runNamingAudit(
       return {
         ruleId: 'R-CLNT-OFF',
         ruleName: 'Official Trademark Record',
-        template: '{CASE_REFERENCE} {MARK} C{CLASS} - {DOC_TYPE}.{ext}',
+        template: '{CASE_REFERENCE} {MARK} C{CLASS} - {DOC_TYPE}.{ext} (forms) / {SHORT_DOC_TYPE} {TM_NUMBER} C{CLASS}.{ext} (official-style)',
       };
     }
     return getRuleIdForRoot(rec.item.rootClassification);
@@ -743,9 +786,27 @@ export function runNamingAudit(
     const effMark = rec.extracted.trademarkName;
     const effDocType = rec.extracted.documentType;
     const brandexFolder = parseBrandexFolder(rec.item.caseFolder);
-    if (!brandexFolder) {
-      reviewReasons.push('Case folder does not match the confirmed Brandex naming pattern');
+    const officeType = officeRecordType(rec.item);
+    const addressTag = officeType === 'ADDRESS';
+    const shortLabel = officialShortLabel(effDocType, rec.item.fileName);
+    const isOtherService = /\b(?:SECP|SSCP|COMPANY|COPYRIGHT|COPY[ -]RIGHTS|CPR|PVT|PRIVATE[ -]+LIMITED|SMC|NTN)\b/i.test(rec.item.caseFolder);
+    if (officeType === 'BILLING') {
+      reviewReasons.push('Billing/invoice or estimate — separate from trademark rename scope; retain pending exact review');
+      ambiguityTriggers.push('Billing document; no rename or delete authorization');
+    } else if (officeType === 'NTN') {
+      reviewReasons.push('NTN profile — retain as tax/client history; separate administrative naming');
+      ambiguityTriggers.push('Retain NTN/tax profile');
+    }
+    if (!brandexFolder && !addressTag && !officeType) {
+      reviewReasons.push(isOtherService ? 'Non-trademark service folder — separate naming rule needed' : 'Case folder does not match the confirmed Brandex naming pattern');
       ambiguityTriggers.push('Unconfirmed case folder format');
+    }
+    if (addressTag) {
+      const embedded = rec.item.fileName.replace(/_/g,' ').match(/(?:^|[^A-Z0-9])([ANX])[- ]?(\d{1,3})(?=$|[^A-Z0-9])/i);
+      if (embedded && effClient && embedded[1].toUpperCase()+embedded[2].padStart(3,'0') !== effClient) {
+        reviewReasons.push('Address tag client code conflicts with parent folder');
+        ambiguityTriggers.push('Conflicting client code');
+      }
     }
     // Never silently rewrite a file whose own case number contradicts its folder.
     const fileReference = findBrandexReference(rec.item.fileName);
@@ -763,10 +824,28 @@ export function runNamingAudit(
       }
     }
     // Where both folder and filename contain six/seven-digit TM values, reject conflicts.
-    const fileTm = rec.item.fileName.match(/\b(\d{6,7})\s+C\s*-?\s*\d{1,2}\b/i) || rec.item.fileName.match(/\b(?:TM|TRADEMARK)[\s#:_-]*(\d{6,7})\b/i);
-    if (brandexFolder?.tm && fileTm && fileTm[1] !== brandexFolder.tm) {
+    const normalizedFileName = rec.item.fileName.replace(/_/g, ' ');
+    const fileTms = [...new Set([...normalizedFileName.matchAll(/(?:^|[^A-Z0-9])(\d{6,7})\s+C\s*-?\s*\d{1,2}(?=$|[^A-Z0-9])/gi), ...normalizedFileName.matchAll(/\b(?:TM|TRADEMARK)[\s#:_-]*(\d{6,7})\b/gi)].map(m=>m[1]))];
+    if (brandexFolder?.tm && fileTms.some(tm => tm !== brandexFolder.tm)) {
       reviewReasons.push('Filename TM number conflicts with the case folder');
       ambiguityTriggers.push('Conflicting TM numbers');
+    }
+    if (brandexFolder && rec.inspection?.extractedCaseNumber && normalizeBrandexReference(rec.inspection.extractedCaseNumber) !== brandexFolder.reference) {
+      reviewReasons.push('Inspected document case reference conflicts with folder');
+      ambiguityTriggers.push('Conflicting case numbers');
+    }
+    if (brandexFolder?.tm && rec.inspection?.extractedTmNumber && rec.inspection.extractedTmNumber.replace(/^(?:TM|REG|SER|SN)[-_ ]?/i,'') !== brandexFolder.tm) {
+      reviewReasons.push('Inspected document TM number conflicts with folder');
+      ambiguityTriggers.push('Conflicting TM numbers');
+    }
+    const classesInName = [...new Set([...rec.item.fileName.matchAll(/(?:^|[^A-Z0-9])C\s*-?\s*(\d{1,2})(?=$|[^A-Z0-9])/gi)].map(m => 'C'+Number(m[1])))];
+    if (brandexFolder && classesInName.some(c => c !== brandexFolder.cls)) {
+      reviewReasons.push('Filename class conflicts with case folder');
+      ambiguityTriggers.push('Conflicting class');
+    }
+    if (shortLabel && (!brandexFolder?.tm || !effTm || !brandexFolder?.cls)) {
+      reviewReasons.push('Official-style filename requires confirmed TM number and class');
+      ambiguityTriggers.push('Missing confirmed TM number or class');
     }
     const effDate = rec.extracted.dateToken;
 
@@ -777,14 +856,14 @@ export function runNamingAudit(
       evidenceParts.push(`Code: ${effClient} (${rec.extracted.clientCode ? rec.extracted.clientCodeSource : 'Official case ref'})`);
     }
 
-    if (!effCase && !hasCaseConflict) {
+    if (!effCase && !hasCaseConflict && !addressTag && !officeType) {
       reviewReasons.push('Missing case number');
       ambiguityTriggers.push('Missing case number');
     } else if (effCase) {
       evidenceParts.push(`Case: ${effCase} (${rec.extracted.caseNumber ? rec.extracted.caseNumberSource : 'Official case ref'})`);
     }
 
-    if (rec.item.rootClassification === 'ALL CLIENTS') {
+    if (rec.item.rootClassification === 'ALL CLIENTS' && !addressTag && !officeType) {
       if (!effTm && !effMark && !hasTmConflict) {
         reviewReasons.push('Missing TM number and trademark name');
         ambiguityTriggers.push('Missing TM number');
@@ -811,7 +890,7 @@ export function runNamingAudit(
       evidenceParts.unshift(`Official priority: ${rec.extracted.officialReasons[0]}`);
     }
 
-    const extSuffix = rec.item.extension ? `.${rec.item.extension}` : '';
+    const extSuffix = rec.item.extension ? (rec.item.fileName.match(/\.[^.]+$/)?.[0] || `.${rec.item.extension}`) : '';
     let proposedFilename = rec.item.fileName;
 
     if (reviewReasons.length === 0) {
@@ -826,7 +905,11 @@ export function runNamingAudit(
       if (effDate) parts.push(effDate);
       if (rec.extracted.versionToken) parts.push(rec.extracted.versionToken);
       const brandex = parseBrandexFolder(rec.item.caseFolder);
-      proposedFilename = brandex && effDocType
+      proposedFilename = addressTag && effClient
+        ? `${effClient} TAG ADDRESS${extSuffix}`
+        : shortLabel && brandex?.tm
+        ? `${shortLabel} ${brandex.tm} ${brandex.cls}${extSuffix}`
+        : brandex && effDocType
         ? `${brandex.reference} ${brandex.mark} ${brandex.cls} - ${effDocType.replace(/_/g, ' ')}${extSuffix}`
         : `${parts.filter(Boolean).join('_')}${extSuffix}`;
     } else {
@@ -1057,7 +1140,7 @@ export function runNamingAudit(
       name: 'Official Trademark Record',
       scope: 'ALL CLIENTS',
       documentScope: 'Filing receipts, registration certificates, office actions, notices, executed PoAs, renewals, assignments',
-      template: '{CASE_REFERENCE} {MARK} C{CLASS} - {DOC_TYPE}.{ext}',
+      template: '{CASE_REFERENCE} {MARK} C{CLASS} - {DOC_TYPE}.{ext} (forms) / {SHORT_DOC_TYPE} {TM_NUMBER} C{CLASS}.{ext} (official-style)',
       rationale:
         'Separates verified registry and statutory filings from working drafts so authoritative references are immediately distinguishable and never overridden by bulk informal filenames.',
       priorityNote:
@@ -1068,7 +1151,7 @@ export function runNamingAudit(
       name: 'Client Trademark Case Naming',
       scope: 'ALL CLIENTS',
       documentScope: 'Clearance reports, specimens, applications, OA responses, correspondence, and working drafts',
-      template: '{CASE_REFERENCE} {MARK} C{CLASS} - {DOC_TYPE}.{ext}',
+      template: '{CASE_REFERENCE} {MARK} C{CLASS} - {DOC_TYPE}.{ext} (forms) / {SHORT_DOC_TYPE} {TM_NUMBER} C{CLASS}.{ext} (official-style)',
       rationale:
         'Keeps client code, case number, trademark identifier, document type, and ISO date sortable across Case and Stage folders without relying on folder nesting alone.',
       priorityNote:
@@ -1079,7 +1162,7 @@ export function runNamingAudit(
       name: 'Consultant Deliverable Naming',
       scope: 'CONSULTANTS',
       documentScope: 'Consultant reports, search analyses, invoices, engagement agreements, and correspondence',
-      template: '{CASE_REFERENCE} {MARK} C{CLASS} - {DOC_TYPE}.{ext}',
+      template: '{CASE_REFERENCE} {MARK} C{CLASS} - {DOC_TYPE}.{ext} (forms) / {SHORT_DOC_TYPE} {TM_NUMBER} C{CLASS}.{ext} (official-style)',
       rationale:
         'Gives external consultant folders consistent attribution by consultant/matter code, document type, and ISO filing date without forcing trademark-only fields where not applicable.',
       priorityNote:

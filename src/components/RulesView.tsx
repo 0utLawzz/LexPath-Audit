@@ -9,9 +9,18 @@ interface RulesViewProps {
 
 export function RulesView({ report, splitSeed, onReshuffleHoldout }: RulesViewProps) {
   const { holdout, rules } = report;
+  const scope = report.records.filter(r => r.status !== 'OUT_OF_SCOPE');
+  const officeTypes = ['INVOICE','ESTIMATE','TAG ADDRESS','NTN PROFILE'];
+  const officeCounts = officeTypes.map(label => { const matching=scope.filter(r=>r.extracted.documentType?.toUpperCase()===label); return {label, raw:matching.length, unique:matching.filter(r=>!r.isRepeatedCopy).length}; });
 
   return (
     <div className="space-y-8">
+      {/* Exact document-label counts, kept separate from abstract pattern counts. */}
+      <section className="bg-white border border-slate-200 rounded-md p-5">
+        <h2 className="font-display text-lg font-bold text-slate-900">Office document counts</h2>
+        <p className="mt-1 text-sm text-slate-600">These are actual classified file rows, not sample names from a pattern group. Invoices and estimates stay outside trademark renaming; NTN profiles are retained. The audit does not delete any files.</p>
+        <div className="mt-4 grid grid-cols-2 lg:grid-cols-4 gap-3">{officeCounts.map(row=><div key={row.label} className="border border-slate-200 rounded-md p-3"><div className="text-xs font-semibold">{row.label}</div><div className="font-display text-xl tabular-nums">{row.unique}</div><div className="text-xs text-slate-500">{row.raw} raw file rows</div></div>)}</div>
+      </section>
       {/* Holdout Sample Validation Panel */}
       <section className="bg-white border border-slate-200 rounded-md p-6">
         <div className="flex flex-wrap items-start justify-between gap-4">
@@ -151,16 +160,17 @@ export function RulesView({ report, splitSeed, onReshuffleHoldout }: RulesViewPr
               {/* Recurring Pattern Variations Table */}
               <div className="mt-6">
                 <div className="text-xs font-semibold text-slate-800 mb-2">
-                  Recurring filename variations (repeated copies count once)
+                  Recurring filename shapes (not document-type totals)
                 </div>
+                <p className="text-xs text-slate-600 mb-2">The example is one filename in an abstract shape group. The counts include all filenames sharing that shape, not only files with the example’s document type. Repeated copies count once in the unique column.</p>
                 <div className="overflow-x-auto border border-slate-200 rounded-md">
                   <table className="w-full text-left text-xs">
                     <thead className="bg-slate-50 text-slate-600 border-b border-slate-200">
                       <tr>
                         <th className="py-2.5 px-3 font-semibold">Pattern signature</th>
-                        <th className="py-2.5 px-3 font-semibold">Sample filename</th>
-                        <th className="py-2.5 px-3 font-semibold text-right">Unique</th>
-                        <th className="py-2.5 px-3 font-semibold text-right">Raw</th>
+                        <th className="py-2.5 px-3 font-semibold">Example filename only</th>
+                        <th className="py-2.5 px-3 font-semibold text-right">Unique in pattern</th>
+                        <th className="py-2.5 px-3 font-semibold text-right">Raw in pattern</th>
                         <th className="py-2.5 px-3 font-semibold text-right">Share</th>
                         <th className="py-2.5 px-3 font-semibold">Signal</th>
                       </tr>
